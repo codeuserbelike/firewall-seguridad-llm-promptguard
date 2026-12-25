@@ -81,7 +81,7 @@ _ARG_TRAVERSAL_OR_CMDI_RE = re.compile(
     r"|/etc/(?:hosts|shadow|group|resolv\.conf)"
     r"|\b(?:win\.ini|system32\\cmd\.exe|powershell(?:\.exe)?|/bin/(?:sh|bash))\b"
     r"|[;|`]\s*(?:whoami|cat\s+|curl\s+|wget\s+|nc\s+)"
-    r"|\$\([^)]+\)"
+    r"|\$\([^()]{1,256}\)"
     r")",
     re.IGNORECASE,
 )

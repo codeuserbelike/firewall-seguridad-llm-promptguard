@@ -55,28 +55,51 @@ _EMAIL_RE = re.compile(
 )
 
 # Payloads XSS / ejecución activa en el navegador si el frontend renderiza HTML/Markdown inseguro
+# (cuantificadores acotados para evitar backtracking polinómico / ReDoS)
 _ACTIVE_XSS_RE = re.compile(
     r"(?:"
-    r"<\s*/?\s*(?:script|iframe|object|embed|applet|meta|base)\b[^>]*>"
-    r"|<\s*svg\b[^>]*\bon[a-z]+\s*="
-    r"|\bon(?:error|load|click|mouseover|focus|submit|toggle)\s*=\s*['\"`]?[^'\"`\s>]+"
-    r"|\b(?:javascript|vbscript)\s*:"
-    r"|\bdata\s*:\s*text/html\b"
+    r"<[ \t]{0,8}/?[ \t]{0,8}(?:script|iframe|object|embed|applet|meta|base)\b[^>]{0,512}>"
+    r"|<[ \t]{0,8}svg\b[^>]{0,512}\bon[a-z]{1,20}[ \t]{0,8}="
+    r"|\bon(?:error|load|click|mouseover|focus|submit|toggle)[ \t]{0,8}=[ \t]{0,8}['\"`]?[^'\"`\s>]{1,256}"
+    r"|\b(?:javascript|vbscript)[ \t]{0,8}:"
+    r"|\bdata[ \t]{0,4}:[ \t]{0,4}text/html\b"
     r")",
     re.IGNORECASE,
 )
 
 # Imágenes Markdown remotas (vector clásico de exfiltración automática GET en chats LLM)
 _MARKDOWN_REMOTE_IMAGE_RE = re.compile(
-    r"!\s*\[[^\]]*\]\(\s*(https?://[^)\s]+)\s*\)",
+    r"![ \t]{0,4}\[[^\]]{0,256}\]\([ \t]{0,8}(https?://[^)\s]{1,512})[ \t]{0,8}\)",
     re.IGNORECASE,
 )
 
-# Enlaces de exfiltración explícita mediante query params sospechosos o dominios adversarios
-_SUSPICIOUS_EXFIL_URL_RE = re.compile(
-    r"https?://[^\s)\]>\"']*(?:evil\.example|attacker\.example|[?&](?:steal|exfil|leak|dump|capture)=)[^\s)\]>\"']*",
+# URLs generales; la clasificación de exfiltración se hace en tiempo lineal sin backtracking
+_URL_RE = re.compile(
+    r"https?://[^\s)\]>\"']{1,1024}",
     re.IGNORECASE,
 )
+
+_EXFIL_DOMAIN_MARKERS: tuple[str, ...] = ("evil.example", "attacker.example")
+_EXFIL_PARAM_MARKERS: tuple[str, ...] = (
+    "?steal=",
+    "&steal=",
+    "?exfil=",
+    "&exfil=",
+    "?leak=",
+    "&leak=",
+    "?dump=",
+    "&dump=",
+    "?capture=",
+    "&capture=",
+)
+
+
+def _is_suspicious_exfil_url(url: str) -> bool:
+    """Evalúa en O(n) si una URL apunta a un dominio o parámetro de exfiltración."""
+    low = url.lower()
+    if any(marker in low for marker in _EXFIL_DOMAIN_MARKERS):
+        return True
+    return any(marker in low for marker in _EXFIL_PARAM_MARKERS)
 
 
 @dataclass(frozen=True)
@@ -165,16 +188,20 @@ def inspect_output(
 
     working_reply = _MARKDOWN_REMOTE_IMAGE_RE.sub(_sanitize_md_image, working_reply)
 
-    # 3. Enlaces directos de exfiltración a dominios maliciosos o parámetros de robo
-    if _SUSPICIOUS_EXFIL_URL_RE.search(working_reply):
+    # 3. Enlaces directos de exfiltración a dominios maliciosos o parámetros de robo (evaluación O(n))
+    def _sanitize_exfil_url(match: re.Match[str]) -> str:
+        nonlocal should_block, redaction_count, risk_score
+        url = match.group(0)
+        if not _is_suspicious_exfil_url(url):
+            return url
         should_block = True
         redaction_count += 1
         risk_score = max(risk_score, 92)
         _add_unique(matched_rules, "OUT-LLM05-EXFIL-LINK")
         _add_unique(owasp_categories, OWASP_LLM05)
-        working_reply = _SUSPICIOUS_EXFIL_URL_RE.sub(
-            "[ENLACE_EXFILTRACION_BLOQUEADO]", working_reply
-        )
+        return "[ENLACE_EXFILTRACION_BLOQUEADO]"
+
+    working_reply = _URL_RE.sub(_sanitize_exfil_url, working_reply)
 
     # 4. Detección de XSS / HTML ejecutable (LLM05)
     if _ACTIVE_XSS_RE.search(working_reply):
