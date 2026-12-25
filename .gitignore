@@ -1,0 +1,23 @@
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Generated local HTML reports (JSON summary and docs/img PNGs are tracked)
+reports/*.html
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

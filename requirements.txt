@@ -1,0 +1,6 @@
+fastapi==0.165.2
+pydantic==2.14.4
+httpx==0.29.0
+uvicorn==0.56.0
+matplotlib==3.11.2
+pytest==9.2.0
